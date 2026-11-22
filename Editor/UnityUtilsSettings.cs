@@ -118,6 +118,27 @@ namespace SeweralIdeas.UnityUtils.Editor
 
         public static bool IsAssetCommentsEnabled => instance.AssetCommentsEnabled;
 
+        [SerializeField]
+        [Tooltip("Clears the glyphs that dynamic TextMesh Pro font assets collect at runtime when leaving play mode " +
+                 "and before assets are saved, so the font asset files don't change in version control. " +
+                 "Has no effect without TextMesh Pro.")]
+        private bool _dynamicFontAssetResetEnabled = true; // enabled by default
+
+        /// <summary>
+        /// Clears the runtime-populated glyphs of dynamic TextMesh Pro font assets on exiting play mode and on save.
+        /// </summary>
+        public bool DynamicFontAssetResetEnabled
+        {
+            get => _dynamicFontAssetResetEnabled;
+            set
+            {
+                _dynamicFontAssetResetEnabled = value;
+                Save();
+            }
+        }
+
+        public static bool IsDynamicFontAssetResetEnabled => instance.DynamicFontAssetResetEnabled;
+
         public void Save() => Save(true);
     }
 }

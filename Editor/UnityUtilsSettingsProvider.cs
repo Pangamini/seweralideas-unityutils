@@ -61,6 +61,12 @@ namespace SeweralIdeas.UnityUtils.Editor
                 new GUIContent("Enable Auto Asset By Name Lookup",
                     "Keeps every AutoAssetByNameLookup<T> asset's list in sync automatically on asset import. " +
                     "Enabled by default."));
+            EditorGUILayout.PropertyField(
+                _serializedSettings.FindProperty("_dynamicFontAssetResetEnabled"),
+                new GUIContent("Reset Dynamic Font Assets",
+                    "Clears the glyphs that dynamic TextMesh Pro font assets collect at runtime when leaving play " +
+                    "mode and before assets are saved, so the font asset files don't change in version control. " +
+                    "Has no effect without TextMesh Pro. Enabled by default."));
 
             EditorGUILayout.Space();
             EditorGUILayout.LabelField("Inspector / Project Window", EditorStyles.boldLabel);
