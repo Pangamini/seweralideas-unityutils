@@ -40,7 +40,7 @@ namespace SeweralIdeas.Utils
         }
 
         /// <summary>The override if there is one, otherwise the fallback.</summary>
-        public T ValueOr(T fallback) => _enabled ? _value : fallback;
+        public readonly T ValueOr(T fallback) => _enabled ? _value : fallback;
 
         public static implicit operator Override<T>(T value) => new(value);
 
