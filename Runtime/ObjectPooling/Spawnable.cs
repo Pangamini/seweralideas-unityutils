@@ -14,7 +14,7 @@ namespace SeweralIdeas.ObjectPooling
     /// goes when its life is over: back to its pool, or, if it has none, destroyed.
     ///
     ///  - <see cref="Spawn"/> begins the life: it activates the object (Unity gives it Awake and OnEnable) and runs
-    ///    <see cref="OnSpawn"/>, on the root first and then on its <see cref="SpawnablePart"/>s. A pooled instance is handed
+    ///    <see cref="OnSpawn"/>, on the root first and then on its parts (<see cref="SpawnablePart"/>s, or <see cref="ISpawnablePart"/>s). A pooled instance is handed
     ///    out already spawned, or, with <c>Take(active: false)</c>, to be set up and spawned by the caller. An object that
     ///    nobody spawned and that isn't pooled spawns itself on its first Start (placed in a scene, or just instantiated).
     ///  - <see cref="Despawn"/> ends it, at the end of the frame (or at the start of the next physics step, see <see cref="DespawnTiming"/>), as <see cref="UnityEngine.Object.Destroy(UnityEngine.Object)"/>
@@ -32,7 +32,14 @@ namespace SeweralIdeas.ObjectPooling
     [SelectionBase]
     public class Spawnable : MonoBehaviour
     {
-        private readonly List<SpawnablePart> _parts = new();
+        private struct Part
+        {
+            public MonoBehaviour  Owner;     // the part as a component: for Unity's null check, and to find it
+            public ISpawnablePart Callbacks; // the same object
+            public bool           Spawned;
+        }
+
+        private readonly List<Part> _parts = new();
 
         private bool _spawnRequested; // Spawn() was called: the life has begun
         private bool _spawned;         // ... and OnSpawn has been run, which waits for the Awake
@@ -283,14 +290,67 @@ namespace SeweralIdeas.ObjectPooling
         }
 
         #region Parts
-        internal void RegisterPart(SpawnablePart part)
+        internal void RegisterPart(MonoBehaviour owner, ISpawnablePart callbacks)
         {
-            _parts.Add(part);
+            _parts.Add(new Part { Owner = owner, Callbacks = callbacks });
             if(_spawned) // a part that wakes up late joins a life that has begun
-                part.RunSpawn();
+                RunPartSpawn(_parts.Count - 1);
         }
 
-        internal void UnregisterPart(SpawnablePart part) => _parts.Remove(part);
+        // The part is destroyed: if it is in the middle of its life, it is despawned.
+        internal void UnregisterPart(MonoBehaviour owner)
+        {
+            int index = IndexOfPart(owner);
+            if(index < 0)
+                return;
+
+            RunPartDespawn(index);
+
+            index = IndexOfPart(owner); // OnDespawn may have changed the list
+            if(index >= 0)
+                _parts.RemoveAt(index);
+        }
+
+        internal bool IsPartSpawned(MonoBehaviour owner)
+        {
+            int index = IndexOfPart(owner);
+            return index >= 0 && _parts[index].Spawned;
+        }
+
+        private int IndexOfPart(MonoBehaviour owner)
+        {
+            for (int i = 0; i < _parts.Count; ++i)
+            {
+                if(ReferenceEquals(_parts[i].Owner, owner))
+                    return i;
+            }
+            return -1;
+        }
+
+        // The flag is set before the call: the part may add or remove parts in it, which moves the entries.
+        private void RunPartSpawn(int index)
+        {
+            Part part = _parts[index];
+            if(part.Spawned)
+                return;
+            part.Spawned = true;
+            _parts[index] = part;
+
+            try { part.Callbacks.OnSpawn(); }
+            catch (Exception e) { Debug.LogException(e, part.Owner); }
+        }
+
+        private void RunPartDespawn(int index)
+        {
+            Part part = _parts[index];
+            if(!part.Spawned)
+                return;
+            part.Spawned = false;
+            _parts[index] = part;
+
+            try { part.Callbacks.OnDespawn(); }
+            catch (Exception e) { Debug.LogException(e, part.Owner); }
+        }
         #endregion
 
         internal void OnTakenFromPool(ObjectPool pool, Component handle)
@@ -313,8 +373,8 @@ namespace SeweralIdeas.ObjectPooling
 
             for (int i = 0; i < _parts.Count; ++i)
             {
-                if(_parts[i] != null)
-                    _parts[i].RunSpawn();
+                if(_parts[i].Owner != null) // not destroyed
+                    RunPartSpawn(i);
             }
         }
 
@@ -328,8 +388,8 @@ namespace SeweralIdeas.ObjectPooling
             // Parts last to first, then the root. One that throws doesn't keep the others from being despawned.
             for (int i = _parts.Count - 1; i >= 0; --i)
             {
-                if(i < _parts.Count && _parts[i] != null)
-                    _parts[i].RunDespawn();
+                if(i < _parts.Count && _parts[i].Owner != null)
+                    RunPartDespawn(i);
             }
 
             try { OnDespawn(); }
