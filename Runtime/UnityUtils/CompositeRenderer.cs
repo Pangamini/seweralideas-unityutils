@@ -1,4 +1,5 @@
-﻿using System.Collections;
+﻿#nullable enable
+using System.Collections;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using SeweralIdeas.UnityUtils.Drawers;
@@ -7,13 +8,155 @@ using UnityEngine.Pool;
 
 namespace SeweralIdeas.UnityUtils
 {
+    /// <summary>
+    /// A set of renderers that are given render methods (materials added as layers, sorting, ...) together.
+    /// <para>
+    /// Composites make a tree, like the objects they are on: the parent of a composite is the nearest one above it. A render method
+    /// added to a composite applies to its own renderers and to those of all the composites below it, as the alpha of a CanvasGroup
+    /// does; a composite that joins or leaves a tree takes on or loses the methods of the composites above. A method on a child applies
+    /// to the child's subtree only. The renderers themselves belong to one composite (<see cref="FindRenderers"/> gives a renderer to
+    /// the nearest one above it): <see cref="Count"/>, the indexer and the enumerator are its own renderers,
+    /// <see cref="GetAllRenderers"/> those of the whole subtree.
+    /// </para>
+    /// </summary>
     public class CompositeRenderer : MonoBehaviour, IEnumerable<Renderer>
     {
         [SerializeField, EditorOnly] private List<Renderer> m_renderers = new();
         private HashSet<IRenderMethod> m_renderMethods = new HashSet<IRenderMethod>();
 
+        private CompositeRenderer? _parent;
+        private readonly List<CompositeRenderer> _children = new();
+        private bool _awake;
+
         public int Count => m_renderers.Count;
         public Renderer this[int i] => m_renderers[i];
+
+        /// <summary>The nearest composite above this one, or null. Found when this wakes up, and again when it is moved.</summary>
+        public CompositeRenderer? Parent => _parent;
+
+        /// <summary>The composites whose nearest composite above is this one.</summary>
+        public IReadOnlyList<CompositeRenderer> Children => _children;
+
+        /// <summary>For going through <see cref="Children"/> without allocating (<c>for</c> with <see cref="GetChild"/>).</summary>
+        public int ChildCount => _children.Count;
+        public CompositeRenderer GetChild(int index) => _children[index];
+
+        /// <summary>Appends the renderers of this composite and of all the composites below it.</summary>
+        public void GetAllRenderers(List<Renderer> result)
+        {
+            result.AddRange(m_renderers);
+            foreach (CompositeRenderer child in _children)
+                child.GetAllRenderers(result);
+        }
+
+        protected virtual void Awake()
+        {
+            _awake = true;
+            FindParent();
+        }
+
+        protected virtual void OnDestroy()
+        {
+            _awake = false;
+
+            // The children go on under the composite above. The methods of this one stay on its own renderers, which go with it, but not on theirs.
+            CompositeRenderer? parent = _parent;
+            for (int i = _children.Count - 1; i >= 0; --i)
+                _children[i].SetParent(parent);
+
+            if (_parent != null)
+            {
+                _parent._children.Remove(this);
+                _parent = null;
+            }
+        }
+
+        protected void OnTransformParentChanged()
+        {
+            if (_awake)
+                FindParent();
+        }
+
+        private void FindParent()
+        {
+            Transform above = transform.parent;
+            SetParent(above != null ? above.GetComponentInParent<CompositeRenderer>(true) : null);
+        }
+
+        private void SetParent(CompositeRenderer? newParent)
+        {
+            if (_parent == newParent)
+                return;
+
+            using (ListPool<IRenderMethod>.Get(out var oldAbove))
+            using (ListPool<IRenderMethod>.Get(out var newAbove))
+            {
+                _parent?.GatherMethods(oldAbove);
+
+                if (_parent != null)
+                    _parent._children.Remove(this);
+                _parent = newParent;
+                if (_parent != null)
+                    _parent._children.Add(this);
+
+                _parent?.GatherMethods(newAbove);
+
+                // Only what comes from above changes; what the composites of this subtree have themselves stays.
+                foreach (IRenderMethod method in oldAbove)
+                {
+                    if (!newAbove.Contains(method))
+                        ApplyToSubtree(method, false, _parent);
+                }
+                foreach (IRenderMethod method in newAbove)
+                {
+                    if (!oldAbove.Contains(method))
+                        ApplyToSubtree(method, true, _parent);
+                }
+            }
+        }
+
+        // The methods of this composite and of those above it, each once.
+        private void GatherMethods(List<IRenderMethod> result)
+        {
+            for (CompositeRenderer? node = this; node != null; node = node._parent)
+            {
+                foreach (IRenderMethod method in node.m_renderMethods)
+                {
+                    if (!result.Contains(method))
+                        result.Add(method);
+                }
+            }
+        }
+
+        // Whether this composite or one above it, up to but not including stop, has the method.
+        private bool HasMethodUpTo(IRenderMethod method, CompositeRenderer? stop)
+        {
+            for (CompositeRenderer? node = this; node != null && node != stop; node = node._parent)
+            {
+                if (node.m_renderMethods.Contains(method))
+                    return true;
+            }
+            return false;
+        }
+
+        // Turns the method on or off on the renderers of this composite and of those below it, except where one of them has it itself
+        // between there and stop (not including it): that one keeps it.
+        private void ApplyToSubtree(IRenderMethod method, bool enable, CompositeRenderer? stop)
+        {
+            if (!HasMethodUpTo(method, stop))
+            {
+                foreach (Renderer renderer in m_renderers)
+                {
+                    if (enable)
+                        method.EnableOnRenderer(renderer);
+                    else
+                        method.DisableOnRenderer(renderer);
+                }
+            }
+
+            foreach (CompositeRenderer child in _children)
+                child.ApplyToSubtree(method, enable, stop);
+        }
 
         public List<Renderer>.Enumerator GetEnumerator()
         {
@@ -54,36 +197,53 @@ namespace SeweralIdeas.UnityUtils
             }
         }
 
+        /// <summary>Applies the method to the renderers of this composite and of all below it (see the class). False if this one has it already.</summary>
         public bool AddRenderMethod(IRenderMethod renderMethod)
         {
-            if (!m_renderMethods.Add(renderMethod)) return false;
-            foreach (var renderer in m_renderers)
-                renderMethod.EnableOnRenderer(renderer);
+            if (m_renderMethods.Contains(renderMethod)) return false;
+
+            // Where a composite above has it, the renderers have it already
+            bool inherited = _parent != null && _parent.HasMethodUpTo(renderMethod, null);
+            m_renderMethods.Add(renderMethod);
+            if (!inherited)
+                ApplyToSubtree(renderMethod, true, this);
             return true;
         }
 
+        /// <summary>Takes the method off the renderers of this composite and of all below it, except where a composite above or below has it too.</summary>
         public bool RemoveRenderMethod(IRenderMethod renderMethod)
         {
             if (!m_renderMethods.Remove(renderMethod)) return false;
-            foreach (var renderer in m_renderers)
-                renderMethod.DisableOnRenderer(renderer);
+
+            bool inherited = _parent != null && _parent.HasMethodUpTo(renderMethod, null);
+            if (!inherited)
+                ApplyToSubtree(renderMethod, false, this);
             return true;
         }
 
+        /// <summary>Adds the renderer to this composite, with the methods of this one and of those above.</summary>
         public bool AddRenderer(Renderer renderer)
         {
             if (m_renderers.Contains(renderer)) return false;
             m_renderers.Add(renderer);
-            foreach (var renderMethod in m_renderMethods)
-                renderMethod.EnableOnRenderer(renderer);
+            using (ListPool<IRenderMethod>.Get(out var methods))
+            {
+                GatherMethods(methods);
+                foreach (var renderMethod in methods)
+                    renderMethod.EnableOnRenderer(renderer);
+            }
             return true;
         }
 
         public bool RemoveRenderer(Renderer renderer)
         {
             if (!m_renderers.Remove(renderer)) return false;
-            foreach (var renderMethod in m_renderMethods)
-                renderMethod.DisableOnRenderer(renderer);
+            using (ListPool<IRenderMethod>.Get(out var methods))
+            {
+                GatherMethods(methods);
+                foreach (var renderMethod in methods)
+                    renderMethod.DisableOnRenderer(renderer);
+            }
             return true;
         }
 
