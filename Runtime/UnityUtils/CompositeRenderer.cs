@@ -1,4 +1,5 @@
 ﻿#nullable enable
+using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
@@ -18,15 +19,23 @@ namespace SeweralIdeas.UnityUtils
     /// the nearest one above it): <see cref="Count"/>, the indexer and the enumerator are its own renderers,
     /// <see cref="GetAllRenderers"/> those of the whole subtree.
     /// </para>
+    /// <para>
+    /// Runs in edit mode too. A render method added there must not change what is saved with the scene (<see cref="AddMaterialMethod"/>
+    /// does: it assigns materials).
+    /// </para>
     /// </summary>
+    [ExecuteAlways]
     public class CompositeRenderer : MonoBehaviour, IEnumerable<Renderer>
     {
         [SerializeField, EditorOnly] private List<Renderer> m_renderers = new();
         private HashSet<IRenderMethod> m_renderMethods = new HashSet<IRenderMethod>();
 
-        private CompositeRenderer? _parent;
-        private readonly List<CompositeRenderer> _children = new();
-        private bool _awake;
+        // Rebuilt when enabled, not carried over a script reload (the methods can not be)
+        [NonSerialized] private CompositeRenderer? _parent;
+        [NonSerialized] private List<CompositeRenderer> _children = new();
+        [NonSerialized] private bool _awake;
+        // m_renderers as the methods were last applied to them, to see what an edit in the inspector changed
+        [NonSerialized] private List<Renderer> _applied = new();
 
         public int Count => m_renderers.Count;
         public Renderer this[int i] => m_renderers[i];
@@ -53,6 +62,41 @@ namespace SeweralIdeas.UnityUtils
         {
             _awake = true;
             FindParent();
+        }
+
+        // Awake is not called again after a script reload in edit mode; this is.
+        protected virtual void OnEnable()
+        {
+            _awake = true;
+            FindParent();
+            _applied.Clear();
+            _applied.AddRange(m_renderers);
+        }
+
+        // The list may have been edited directly (inspector, undo), past AddRenderer and RemoveRenderer.
+        protected virtual void OnValidate()
+        {
+            if (!_awake)
+                return;
+
+            using (ListPool<IRenderMethod>.Get(out var methods))
+            {
+                GatherMethods(methods);
+                foreach (Renderer renderer in _applied)
+                {
+                    if (renderer != null && !m_renderers.Contains(renderer))
+                        foreach (IRenderMethod method in methods)
+                            method.DisableOnRenderer(renderer);
+                }
+                foreach (Renderer renderer in m_renderers)
+                {
+                    if (renderer != null && !_applied.Contains(renderer))
+                        foreach (IRenderMethod method in methods)
+                            method.EnableOnRenderer(renderer);
+                }
+            }
+            _applied.Clear();
+            _applied.AddRange(m_renderers);
         }
 
         protected virtual void OnDestroy()
@@ -226,6 +270,7 @@ namespace SeweralIdeas.UnityUtils
         {
             if (m_renderers.Contains(renderer)) return false;
             m_renderers.Add(renderer);
+            _applied.Add(renderer);
             using (ListPool<IRenderMethod>.Get(out var methods))
             {
                 GatherMethods(methods);
@@ -238,6 +283,7 @@ namespace SeweralIdeas.UnityUtils
         public bool RemoveRenderer(Renderer renderer)
         {
             if (!m_renderers.Remove(renderer)) return false;
+            _applied.Remove(renderer);
             using (ListPool<IRenderMethod>.Get(out var methods))
             {
                 GatherMethods(methods);
@@ -383,4 +429,4 @@ namespace SeweralIdeas.UnityUtils
         }
 
     }
-}
+}
