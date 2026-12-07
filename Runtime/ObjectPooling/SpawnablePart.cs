@@ -38,7 +38,11 @@ namespace SeweralIdeas.ObjectPooling
             _root = SpawnableParts.Awake(this);
         }
 
-        protected void Start() => SpawnableParts.Start(this, _root);
+        protected void Start()
+        {
+            SpawnableParts.Start(this, _root);
+            OnStart();
+        }
 
         protected void OnDestroy()
         {
@@ -47,6 +51,8 @@ namespace SeweralIdeas.ObjectPooling
         }
 
         protected virtual void OnAwake() { }
+        /// <summary>Called from Start, after the part has been spawned if it had no root to do it: everything has woken up by now.</summary>
+        protected virtual void OnStart() { }
         protected virtual void OnSpawn() { }
         protected virtual void OnDespawn() { }
         protected virtual void OnDestroyed() { }
