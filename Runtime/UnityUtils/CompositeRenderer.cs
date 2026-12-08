@@ -398,7 +398,7 @@ namespace SeweralIdeas.UnityUtils
             {
                 foreach (var layer in layers)
                     materials.Add(layer.Material);
-                renderer.sharedMaterials = materials.ToArray(); // is ths a joke? No renderer.SetSharedMaterials(List<>) ?
+                renderer.SetSharedMaterials(materials);
             }
         }
 

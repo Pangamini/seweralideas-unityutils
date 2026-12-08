@@ -1,6 +1,9 @@
 # Changelog
 
 ## [Unreleased]
+### Performance
+- **`TickAwaiter`** (`SeweralIdeas.UnityUtils`): `NextFrameAsync`, `FixedUpdateAsync` and `WaitForSecondsAsync` for loops, registering on the cancellation token once instead of on every wait. Upgrade: optional; `using TickAwaiter ticks = TickAwaiter.Get(ct);` before the loop, `await ticks.NextFrameAsync();` inside.
+- `CompositeRenderer.AddMaterialMethod` no longer allocates a material array each time a layer is added or removed (`Renderer.SetSharedMaterials` with the pooled list). Upgrade: nothing.
 ### Breaking changes
 - `TweenComponent.Tween` is now `TweenComponent.Source`, of the new type `TweenBase` (`Tween` derives from it, with the same serialized data and script). `TweenComponent` requires a `TweenBase` instead of a `Tween`; `Tween.ValueChanged`, `Progress` and `ExecOrder` moved to `TweenBase`. Upgrade: `Tween.Tween` becomes `Source` (cast to `Tween` for `IsOn`).
 - Object pools are typed.
