@@ -332,20 +332,33 @@ namespace SeweralIdeas.UnityUtils
         /// </summary>
         public class AddMaterialMethod : IRenderMethod
         {
-            public AddMaterialMethod(Material material, int priority = 0)
+            /// <param name="renderingLayers">
+            /// Only the renderers that are on at least one of these rendering layers get the material; the others are left alone,
+            /// though they may be in the composite. All layers by default.
+            /// </param>
+            public AddMaterialMethod(Material material, int priority = 0, uint renderingLayers = ~0u)
             {
                 Material = material;
                 Priority = priority;
+                RenderingLayers = renderingLayers;
             }
 
             public Material Material { get; private set; }
             public int Priority { get; private set; }
+            public uint RenderingLayers { get; private set; }
 
             // The layers on each renderer, in the order of the list they make at its end. Kept apart from the renderer, so that
             // its own materials stay what they were, whatever the layers are.
             private static readonly ConditionalWeakTable<Renderer, List<AddMaterialMethod>> s_layers = new();
 
-            void IRenderMethod.EnableOnRenderer(Renderer rend) => AddLayer(rend);
+            // Checked when the renderer joins, not later: a change of its rendering layers while the method is on is not seen.
+            // Disabling needs no check, as a renderer that was skipped has no layer of ours to take off.
+            void IRenderMethod.EnableOnRenderer(Renderer rend)
+            {
+                if ((rend.renderingLayerMask & RenderingLayers) != 0)
+                    AddLayer(rend);
+            }
+
             void IRenderMethod.DisableOnRenderer(Renderer rend) => RemoveLayer(rend);
 
             private void AddLayer(Renderer renderer)
